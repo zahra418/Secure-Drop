@@ -11,6 +11,10 @@ Stage 2, the secure channel (encryption in transit):
     securedrop ls                            list files on the server
     securedrop get     secret.txt            download
 
+Stage 3, encrypted storage on the server (envelope encryption):
+    securedrop store-inspect secret.txt      what a stolen server disk reveals
+    securedrop rotate-key                    new master key, re-wrap all data keys
+
 Add -v to any command (and --wiretap to serve) to watch every step.
 """
 
@@ -23,6 +27,7 @@ from pathlib import Path
 from . import vault
 from .channel import ChannelError
 from .client import DEFAULT_URL, ClientError, SecureDropClient
+from .storage import EncryptedFileStore, StoreError
 from .tracer import Tracer
 
 
@@ -78,6 +83,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("ls", help="list files on the server")
     client_opts(p)
+
+    # stage 3 (run on the server machine; they read server_data directly)
+    p = sub.add_parser("store-inspect", help="show what's stored on the server disk for a file")
+    p.add_argument("name")
+    p.add_argument("--data-dir", type=Path, default=Path("server_data"))
+
+    p = sub.add_parser("rotate-key", help="create a new master key and re-wrap every file's data key")
+    p.add_argument("--data-dir", type=Path, default=Path("server_data"))
+    p.add_argument("-v", "--verbose", action="store_true", help="show every step")
     return ap
 
 
@@ -91,6 +105,9 @@ def _serve(args) -> int:
     print("Clients will see this the first time they connect; it should match.")
     if args.allow_plaintext:
         print("WARNING: plaintext mode is ON. /plain sends data unencrypted (demo only).")
+    if app.state.legacy_plaintext_files:
+        print(f"WARNING: {args.data_dir / 'files'} holds {len(app.state.legacy_plaintext_files)} unencrypted "
+              "file(s) from stage 2. They are no longer served; re-upload what you need and delete that folder.")
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning" if args.wiretap else "info")
     return 0
 
@@ -121,11 +138,27 @@ def _client_cmd(args) -> int:
     return 0
 
 
+def _store_cmd(args) -> int:
+    if not (args.data_dir / "keys" / "keyring.json").is_file():
+        raise StoreError(f"No server data in {args.data_dir} (run `securedrop serve` there first, or pass --data-dir).")
+    store = EncryptedFileStore(args.data_dir)
+    if args.cmd == "store-inspect":
+        for k, v in store.inspect(args.name).items():
+            print(f"{k:>20}: {v}")
+    else:
+        r = store.rotate_master_key(Tracer(verbose=args.verbose))
+        print(f"\nNew master key {r['new_key_id']}: re-wrapped {r['files_rewrapped']} file(s), "
+              f"deleted {len(r['retired_keys'])} old key(s).")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         if args.cmd == "serve":
             return _serve(args)
+        if args.cmd in ("store-inspect", "rotate-key"):
+            return _store_cmd(args)
         if args.cmd in ("send", "get", "ls"):
             return _client_cmd(args)
         if args.cmd == "inspect":
@@ -143,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
             out = vault.unlock_file(args.file, _password(confirm=False), args.output, args.force, tracer=tracer)
             print(f"\nUnlocked -> {out}")
         return 0
-    except (vault.VaultError, ChannelError, ClientError, OSError) as e:
+    except (vault.VaultError, ChannelError, ClientError, StoreError, OSError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

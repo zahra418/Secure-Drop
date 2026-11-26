@@ -8,8 +8,8 @@ decrypted again, with every step made visible.
 |---|---|---|
 | 1. Vault | Encryption at rest with a password | ✅ done |
 | 2. Secure channel | Encryption in transit (key exchange + AES) | ✅ done |
-| 3. Server storage | Envelope encryption (per-file keys + master key) | next |
-| 4. Dashboard | The file's state at every hop | |
+| 3. Server storage | Envelope encryption (per-file keys + master key) | ✅ done |
+| 4. Dashboard | The file's state at every hop | next |
 
 ## Setup
 
@@ -145,7 +145,78 @@ HKDF(shared) → key A (client→server), key B (server→client)
   behind HTTPS too; never invent your own protocol for production.
 - `--allow-plaintext` exists only for the comparison demo. It's off by default.
 - `server_data/identity.key` is the server's private key: keep it out of git.
-- In stage 2 the server stores files unencrypted in `server_data/files/`. Stage 3 fixes that.
+- Uploaded files are stored encrypted on the server (stage 3).
+
+## Stage 3: encrypted storage on the server
+
+Nothing new to type for uploads: files sent with `securedrop send` are now stored
+encrypted. Two admin commands run on the server machine:
+
+```bash
+securedrop store-inspect secret.txt   # what someone who stole the server disk sees
+securedrop rotate-key -v              # new master key; re-wrap every file's data key
+```
+
+Run `securedrop serve --wiretap` to watch each upload get its own key.
+
+### How it works (envelope encryption)
+
+```
+                    keyring.json (master key)
+                           │ wraps
+           ┌───────────────┼───────────────┐
+           ▼               ▼               ▼
+     data key A       data key B       data key C      ← one random key per file
+           │ encrypts      │               │
+           ▼               ▼               ▼
+      report.txt       photo.jpg       notes.txt       ← stored as *.sdenc
+```
+
+Upload: generate a random data key → encrypt the file with it → encrypt ("wrap")
+the data key with the master key → store the wrapped key next to the ciphertext.
+Download is the same in reverse.
+
+Why two layers instead of one key for everything:
+
+- **Damage stays small**: one leaked data key exposes one file, not all of them.
+- **The master key barely works**: it only encrypts 32-byte data keys. In real
+  systems (AWS KMS, Google Cloud KMS, HashiCorp Vault) it lives in special hardware
+  and never leaves it.
+- **Cheap rotation**: changing the master key means re-wrapping each file's small
+  data key. The file contents stay as they are, even for terabytes of data.
+
+### What's protected
+
+| Attack | Result |
+|---|---|
+| Stealing the disk without the keyring | Only ciphertext; files can't be opened |
+| Changing bytes in a stored file | Rejected: authentication fails |
+| Renaming or swapping files on disk | Rejected: the name is part of the authenticated data |
+| Old master key leaked, after a rotation | Useless: files are now wrapped with the new key |
+
+### Stored file format (`*.sdenc`)
+
+| Bytes | Field |
+|---|---|
+| 0–3 | magic `SDE1` |
+| 4 | version |
+| 5–12 | master key id |
+| 13–24 | nonce used to wrap the data key |
+| 25–72 | wrapped data key (32 + 16-byte tag) |
+| 73–84 | nonce used to encrypt the file |
+| 85– | file ciphertext + 16-byte tag |
+
+### Notes
+
+- Here the keyring sits in `server_data/keys/`, on the same machine as the data, to keep
+  the demo simple. In production it would be in a KMS, and stealing the server's disk
+  alone would give an attacker nothing.
+- File names are still visible on disk (`report.txt.sdenc`); only contents are encrypted.
+- Rotation is crash-safe: old master keys are deleted only after every file has moved,
+  so if it's interrupted, just run it again. It locks the store, so it's safe to run
+  while the server is up (Mac/Linux).
+- Stage 2 stored plaintext files in `server_data/files/`. They're no longer used and the
+  server warns if that folder exists: re-upload what you need, then delete it.
 
 ## Project layout
 
@@ -157,6 +228,7 @@ securedrop/
   channel.py      stage 2: handshake, session keys, encrypted records
   server.py       stage 2: FastAPI server
   client.py       stage 2: client + known-hosts pinning
+  storage.py      stage 3: envelope-encrypted file store + master-key rotation
   cli.py          command line
 tests/
 ```

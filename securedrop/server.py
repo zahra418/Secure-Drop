@@ -5,10 +5,9 @@
     POST /plain       same messages with NO encryption (demo only, off by default)
 
 Inside a record is an application message: upload / download / list.
-Stage 2 stores files as-is on disk; stage 3 adds encryption at rest.
+Uploaded files are stored with envelope encryption (stage 3, see storage.py).
 """
 
-import re
 import threading
 import time
 from pathlib import Path
@@ -16,43 +15,12 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request, Response
 
 from . import channel as ch
+from .storage import EncryptedFileStore, StoreError
 from .tracer import LogTracer, Tracer, preview, text_preview
-from .vault import atomic_write
 
 MAX_BODY = 50 * 1024 * 1024  # 50 MiB per request
 SESSION_TTL = 30 * 60        # seconds a session stays usable without activity
 MAX_SESSIONS = 1000
-_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-
-
-class StoreError(Exception):
-    pass
-
-
-class FileStore:
-    """Where uploaded files live. Stage 3 replaces this with an encrypted store."""
-
-    def __init__(self, root: Path):
-        self.root = Path(root)
-        self.root.mkdir(parents=True, exist_ok=True)
-
-    def _path(self, name: str) -> Path:
-        if not isinstance(name, str) or not _NAME_RE.match(name):
-            raise StoreError("Invalid file name (letters, digits, . _ - only; max 128).")
-        return self.root / name
-
-    def put(self, name: str, data: bytes) -> None:
-        atomic_write(self._path(name), data, overwrite=True)
-
-    def get(self, name: str) -> bytes:
-        p = self._path(name)
-        if not p.is_file():
-            raise StoreError(f"No such file: {name}")
-        return p.read_bytes()
-
-    def list(self) -> list[dict]:
-        return [{"name": p.name, "size": p.stat().st_size}
-                for p in sorted(self.root.iterdir()) if p.is_file() and _NAME_RE.match(p.name)]
 
 
 class SessionStore:
@@ -86,15 +54,16 @@ class SessionStore:
             return s, lock
 
 
-def handle(store: FileStore, header: dict, data: bytes) -> tuple[dict, bytes]:
+def handle(store: EncryptedFileStore, header: dict, data: bytes,
+           tracer: Tracer | None = None) -> tuple[dict, bytes]:
     """The application itself: same logic whether the transport is encrypted or not."""
     op = header.get("op")
     try:
         if op == "upload":
-            store.put(header.get("name"), data)
+            store.put(header.get("name"), data, tracer)
             return {"ok": True, "name": header["name"], "size": len(data)}, b""
         if op == "download":
-            return {"ok": True, "name": header.get("name")}, store.get(header.get("name"))
+            return {"ok": True, "name": header.get("name")}, store.get(header.get("name"), tracer)
         if op == "list":
             return {"ok": True, "files": store.list()}, b""
         return {"ok": False, "error": f"Unknown operation: {op!r}"}, b""
@@ -118,11 +87,17 @@ def create_app(data_dir: Path = Path("server_data"), allow_plaintext: bool = Fal
                wiretap: bool = False) -> FastAPI:
     data_dir = Path(data_dir)
     identity = ch.load_or_create_identity(data_dir / "identity.key")
-    store = FileStore(data_dir / "files")
+    store = EncryptedFileStore(data_dir)
     sessions = SessionStore()
 
-    app = FastAPI(title="SecureDrop", version="0.2.0")
+    app = FastAPI(title="SecureDrop", version="0.3.0")
     app.state.identity_fingerprint = ch.fingerprint(ch.raw_pub(identity.public_key()))
+    app.state.store = store
+    legacy = data_dir / "files"
+    app.state.legacy_plaintext_files = sorted(p.name for p in legacy.iterdir()) if legacy.is_dir() else []
+
+    def log() -> Tracer:
+        return LogTracer() if wiretap else Tracer()
 
     def tap(title: str, raw: bytes) -> None:
         if wiretap:
@@ -140,7 +115,7 @@ def create_app(data_dir: Path = Path("server_data"), allow_plaintext: bool = Fal
             hello = await request.json()
             if not isinstance(hello, dict):
                 raise ch.ChannelError("Malformed handshake.")
-            reply, session = ch.server_accept(hello, identity, LogTracer() if wiretap else Tracer())
+            reply, session = ch.server_accept(hello, identity, log())
         except (ValueError, ch.ChannelError) as e:
             raise HTTPException(400, str(e) or "Malformed handshake.") from None
         sessions.add(session)
@@ -158,7 +133,7 @@ def create_app(data_dir: Path = Path("server_data"), allow_plaintext: bool = Fal
                 raise HTTPException(400, str(e)) from None
             if wiretap:
                 print(f"    decrypted -> {header}" + (f" + {len(data)} bytes of file data" if data else ""))
-            out = session.seal(ch.pack_message(*handle(store, header, data)))
+            out = session.seal(ch.pack_message(*handle(store, header, data, log())))
         tap("-> response", out)
         return Response(out, media_type="application/octet-stream")
 
@@ -172,7 +147,7 @@ def create_app(data_dir: Path = Path("server_data"), allow_plaintext: bool = Fal
             header, data = ch.unpack_message(blob)
         except ch.ChannelError as e:
             raise HTTPException(400, str(e)) from None
-        out = ch.pack_message(*handle(store, header, data))
+        out = ch.pack_message(*handle(store, header, data, log()))
         tap("-> PLAINTEXT response", out)
         return Response(out, media_type="application/octet-stream")
 
