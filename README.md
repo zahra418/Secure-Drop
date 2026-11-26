@@ -7,8 +7,8 @@ decrypted again, with every step made visible.
 | Stage | What it shows | Status |
 |---|---|---|
 | 1. Vault | Encryption at rest with a password | ✅ done |
-| 2. Secure channel | Encryption in transit (key exchange + AES) | next |
-| 3. Server storage | Envelope encryption (per-file keys + master key) | |
+| 2. Secure channel | Encryption in transit (key exchange + AES) | ✅ done |
+| 3. Server storage | Envelope encryption (per-file keys + master key) | next |
 | 4. Dashboard | The file's state at every hop | |
 
 ## Setup
@@ -70,6 +70,83 @@ plaintext ───────────────────────�
 - `SECUREDROP_PASSWORD` env var is supported for scripted demos; the prompt is safer.
 - If you forget the password, the file can't be recovered. That's the point.
 
+## Stage 2: the secure channel
+
+Open two terminals (activate the venv in both).
+
+```bash
+# terminal 1: the server (--wiretap prints the raw bytes of every request)
+securedrop serve --wiretap --allow-plaintext
+
+# terminal 2: the client
+securedrop send secret.txt -v                         # upload, encrypted
+securedrop ls                                         # list files on the server
+securedrop get secret.txt -o copy.txt                 # download
+securedrop send secret.txt --name p.txt --plaintext   # NO encryption, for comparison
+```
+
+The first time the client connects, it prints the server's fingerprint and saves it
+in `~/.securedrop/known_hosts.json`. It should match what the server printed at startup.
+
+### Sniff it for real
+
+While the server runs, open a third terminal and watch the actual network traffic
+(on Mac the local network interface is `lo0`; on Linux use `lo`):
+
+```bash
+sudo tcpdump -i lo0 -A -s0 'tcp port 8000'
+```
+
+Send a file normally: you'll see random bytes. Send it with `--plaintext`: you'll see
+your file's contents in clear text.
+
+### How it works
+
+```
+CLIENT                                                   SERVER
+make throwaway X25519 key pair                           has a long-term Ed25519 identity key
+        ── client public key + random ──────────────────►
+                                                         make throwaway X25519 key pair
+                                                         shared = X25519(server priv, client pub)
+                                                         sign(everything so far) with identity key
+        ◄── server public key + random + signature ──────
+check signature + pinned identity
+shared = X25519(client priv, server pub)   ← same value, never sent
+HKDF(shared) → key A (client→server), key B (server→client)
+
+        ── AES-GCM(key A, seq 0, "upload secret.txt" + data) ──►
+        ◄── AES-GCM(key B, seq 0, "ok") ─────────────────────────
+```
+
+- **X25519 key exchange**: both sides combine their own private key with the other's
+  public key and get the same secret. Someone who saw only the public keys can't.
+- **Ed25519 signature + pinning**: proves the reply came from the real server, so an
+  attacker in the middle can't swap in their own key. This is the job HTTPS
+  certificates do; here we use "trust on first use" like SSH.
+- **HKDF**: turns the shared secret into two AES keys, one per direction.
+- **Sequence numbers**: each message has a counter that is part of the nonce and is
+  authenticated. The server only accepts the next number, so recorded messages can't
+  be replayed.
+- **Fresh keys every connection**: the X25519 keys are thrown away, so stealing the
+  server's identity key later doesn't decrypt old recorded traffic ("forward secrecy").
+
+### What's protected
+
+| Attack | Result |
+|---|---|
+| Eavesdropping | Sees only random bytes; even file names are hidden |
+| Changing a byte in transit | Rejected: authentication fails |
+| Replaying a recorded request | Rejected: wrong sequence number |
+| Impostor server | Rejected: identity doesn't match the pinned one |
+
+### Notes
+
+- This is a teaching version of what TLS does. For a real deployment, put the server
+  behind HTTPS too; never invent your own protocol for production.
+- `--allow-plaintext` exists only for the comparison demo. It's off by default.
+- `server_data/identity.key` is the server's private key: keep it out of git.
+- In stage 2 the server stores files unencrypted in `server_data/files/`. Stage 3 fixes that.
+
 ## Project layout
 
 ```
@@ -77,6 +154,9 @@ securedrop/
   tracer.py       step recorder used by every stage (and later the dashboard)
   crypto_core.py  Argon2id key derivation + AES-256-GCM, reused by later stages
   vault.py        stage 1: .vault format, seal/open, file helpers
+  channel.py      stage 2: handshake, session keys, encrypted records
+  server.py       stage 2: FastAPI server
+  client.py       stage 2: client + known-hosts pinning
   cli.py          command line
 tests/
 ```

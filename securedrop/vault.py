@@ -107,7 +107,7 @@ def open_sealed(blob: bytes, password: str, tracer: Tracer | None = None) -> byt
 
 # ---------- file helpers ----------
 
-def _atomic_write(path: Path, data: bytes, overwrite: bool) -> None:
+def atomic_write(path: Path, data: bytes, overwrite: bool) -> None:
     """Write to a temp file then rename, so a crash never leaves a half-written file."""
     if path.exists() and not overwrite:
         raise VaultError(f"{path} already exists (use --force to overwrite).")
@@ -132,7 +132,7 @@ def lock_file(src: Path, password: str, dst: Path | None = None, overwrite: bool
     tracer = tracer or Tracer()
     data = src.read_bytes()
     tracer.step("Read plaintext file", f"{src} -> {len(data)} bytes")
-    _atomic_write(dst, seal(data, password, params, tracer), overwrite)
+    atomic_write(dst, seal(data, password, params, tracer), overwrite)
     tracer.step("Write encrypted file", f"{dst}  (original left untouched)")
     return dst
 
@@ -150,7 +150,7 @@ def unlock_file(src: Path, password: str, dst: Path | None = None, overwrite: bo
     tracer = tracer or Tracer()
     blob = src.read_bytes()
     tracer.step("Read encrypted file", f"{src} -> {len(blob)} bytes")
-    _atomic_write(dst, open_sealed(blob, password, tracer), overwrite)
+    atomic_write(dst, open_sealed(blob, password, tracer), overwrite)
     tracer.step("Write decrypted file", f"{dst}")
     return dst
 

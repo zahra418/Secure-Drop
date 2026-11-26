@@ -5,3 +5,4 @@ __pycache__/
 .ruff_cache/
 *.vault
 .DS_Store
+server_data/

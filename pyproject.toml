@@ -1,9 +1,14 @@
 [project]
 name = "securedrop"
-version = "0.1.0"
+version = "0.2.0"
 description = "End-to-end illustration of encryption at rest and in transit"
 requires-python = ">=3.10"
-dependencies = ["cryptography>=44"]
+dependencies = [
+    "cryptography>=44",
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+    "httpx>=0.27",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

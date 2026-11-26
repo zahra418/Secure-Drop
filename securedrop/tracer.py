@@ -41,3 +41,16 @@ class Tracer:
             print(f"\n[{n}] {title}")
             for line in detail.splitlines():
                 print(f"    {line}")
+
+
+class LogTracer(Tracer):
+    """Prints each step with a fixed label and keeps nothing (for long-running servers)."""
+
+    def __init__(self, label: str = "server"):
+        super().__init__(verbose=True)
+        self.label = label
+
+    def step(self, title: str, detail: str = "") -> None:
+        print(f"\n[{self.label}] {title}")
+        for line in detail.splitlines():
+            print(f"    {line}")
