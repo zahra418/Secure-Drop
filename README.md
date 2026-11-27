@@ -5,7 +5,7 @@ through its whole life: encrypted on your computer, sent over an encrypted conne
 stored encrypted on a server, and decrypted again. Every step is visible, from the keys
 being created to the exact bytes an attacker would see.
 
-![Dashboard](docs/dashboard-preview.png)
+![Dashboard](docs/dashboard-dark.png)
 
 It covers the two places data needs protecting:
 
