@@ -1,9 +1,9 @@
 import pytest
 
-from securedrop import crypto_core as cc
-from securedrop import vault
+from securedrop.at_rest import vault
 from securedrop.cli import main
-from securedrop.tracer import Tracer
+from securedrop.core import crypto_core as cc
+from securedrop.core.tracer import Tracer
 
 # Cheap Argon2 settings so tests run fast (never use these for real files).
 FAST = cc.KdfParams(memory_kib=1024, iterations=1, lanes=1)

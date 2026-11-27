@@ -4,12 +4,14 @@ A learning project that follows a file through its whole life: encrypted on your
 machine, sent over an encrypted channel, stored encrypted on a server, and
 decrypted again, with every step made visible.
 
+![Dashboard](docs/dashboard-preview.png)
+
 | Stage | What it shows | Status |
 |---|---|---|
 | 1. Vault | Encryption at rest with a password | ✅ done |
 | 2. Secure channel | Encryption in transit (key exchange + AES) | ✅ done |
 | 3. Server storage | Envelope encryption (per-file keys + master key) | ✅ done |
-| 4. Dashboard | The file's state at every hop | next |
+| 4. Dashboard | The file's state at every hop | ✅ done |
 
 ## Setup
 
@@ -218,17 +220,52 @@ Why two layers instead of one key for everything:
 - Stage 2 stored plaintext files in `server_data/files/`. They're no longer used and the
   server warns if that folder exists: re-upload what you need, then delete it.
 
+## Stage 4: the dashboard
+
+A web page that sends one file through the whole system and shows it at every stop.
+
+```bash
+# terminal 1
+securedrop serve
+
+# terminal 2 (same folder, so it can look at server_data)
+securedrop dashboard
+```
+
+Your browser opens at http://127.0.0.1:8001. Type a message (or choose a file up to 1 MiB)
+and press **Send it**. You'll see six stops:
+
+| # | Stop | What you see |
+|---|---|---|
+| 1 | Your file | The original, readable |
+| 2 | Handshake | Public keys sent, the shared secret that was never sent, session keys |
+| 3 | On the network | What a sniffer sees without encryption vs. with it, side by side |
+| 4 | On the server's disk | The stored bytes, master key id and wrapped data key: no plaintext |
+| 5 | Downloaded back | Readable again, checked identical to the original |
+| 6 | Attacker changes one byte | The server rejects it |
+
+Everything is real: the dashboard is a client of your running server, and stop 4 reads the
+server's actual files. That's also why it must run on the same machine as the server
+(`--data-dir` if the server's data folder is elsewhere).
+
 ## Project layout
 
 ```
-securedrop/
-  tracer.py       step recorder used by every stage (and later the dashboard)
-  crypto_core.py  Argon2id key derivation + AES-256-GCM, reused by later stages
-  vault.py        stage 1: .vault format, seal/open, file helpers
-  channel.py      stage 2: handshake, session keys, encrypted records
-  server.py       stage 2: FastAPI server
-  client.py       stage 2: client + known-hosts pinning
-  storage.py      stage 3: envelope-encrypted file store + master-key rotation
-  cli.py          command line
+src/securedrop/
+  cli.py             all commands
+  core/
+    crypto_core.py   Argon2id key derivation + AES-256-GCM
+    tracer.py        step recorder that makes every stage visible
+  at_rest/
+    vault.py         stage 1: password-protected .vault files
+    storage.py       stage 3: envelope-encrypted server storage + key rotation
+  transit/
+    channel.py       stage 2: handshake, session keys, encrypted records
+    client.py        stage 2: client + server identity pinning
+    server.py        stage 2: FastAPI server
+  dashboard/
+    app.py           stage 4: runs the journey, returns every stop
+    index.html       stage 4: the web page
 tests/
+docs/
 ```

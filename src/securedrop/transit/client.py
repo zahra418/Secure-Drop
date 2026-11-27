@@ -11,8 +11,8 @@ from pathlib import Path
 
 import httpx
 
+from ..core.tracer import Tracer, preview, text_preview
 from . import channel as ch
-from .tracer import Tracer, preview, text_preview
 
 DEFAULT_URL = os.environ.get("SECUREDROP_URL", "http://127.0.0.1:8000")
 

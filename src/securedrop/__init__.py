@@ -1,3 +1,3 @@
 """SecureDrop: an end-to-end illustration of encryption at rest and in transit."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

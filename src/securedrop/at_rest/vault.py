@@ -23,8 +23,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import crypto_core as cc
-from .tracer import Tracer, preview
+from ..core import crypto_core as cc
+from ..core.tracer import Tracer, preview
 
 MAGIC = b"SDV1"
 VERSION = 1

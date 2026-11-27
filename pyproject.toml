@@ -1,6 +1,6 @@
 [project]
 name = "securedrop"
-version = "0.3.0"
+version = "0.4.0"
 description = "End-to-end illustration of encryption at rest and in transit"
 requires-python = ">=3.10"
 dependencies = [
@@ -20,5 +20,8 @@ securedrop = "securedrop.cli:main"
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["securedrop"]
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"securedrop.dashboard" = ["*.html"]

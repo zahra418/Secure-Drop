@@ -15,6 +15,9 @@ Stage 3, encrypted storage on the server (envelope encryption):
     securedrop store-inspect secret.txt      what a stolen server disk reveals
     securedrop rotate-key                    new master key, re-wrap all data keys
 
+Stage 4, the dashboard (follow one file through every stage in your browser):
+    securedrop dashboard                     needs `securedrop serve` running
+
 Add -v to any command (and --wiretap to serve) to watch every step.
 """
 
@@ -24,11 +27,11 @@ import os
 import sys
 from pathlib import Path
 
-from . import vault
-from .channel import ChannelError
-from .client import DEFAULT_URL, ClientError, SecureDropClient
-from .storage import EncryptedFileStore, StoreError
-from .tracer import Tracer
+from .at_rest import vault
+from .at_rest.storage import EncryptedFileStore, StoreError
+from .core.tracer import Tracer
+from .transit.channel import ChannelError
+from .transit.client import DEFAULT_URL, ClientError, SecureDropClient
 
 
 def _password(confirm: bool) -> str:
@@ -92,13 +95,20 @@ def _build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("rotate-key", help="create a new master key and re-wrap every file's data key")
     p.add_argument("--data-dir", type=Path, default=Path("server_data"))
     p.add_argument("-v", "--verbose", action="store_true", help="show every step")
+
+    # stage 4
+    p = sub.add_parser("dashboard", help="open a web page that follows a file through every stage")
+    p.add_argument("--port", type=int, default=8001)
+    p.add_argument("--url", help="server URL (default $SECUREDROP_URL or http://127.0.0.1:8000)")
+    p.add_argument("--data-dir", type=Path, default=Path("server_data"), help="the server's data folder")
+    p.add_argument("--no-browser", action="store_true", help="don't open the browser automatically")
     return ap
 
 
 def _serve(args) -> int:
     import uvicorn
 
-    from .server import create_app
+    from .transit.server import create_app
 
     app = create_app(args.data_dir, allow_plaintext=args.allow_plaintext, wiretap=args.wiretap)
     print(f"Server identity fingerprint: {app.state.identity_fingerprint}")
@@ -138,6 +148,25 @@ def _client_cmd(args) -> int:
     return 0
 
 
+def _dashboard(args) -> int:
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from .dashboard.app import create_dashboard_app
+
+    if args.port == 8000 and not args.url:
+        raise vault.VaultError("Port 8000 is the server's port; pick another with --port.")
+    app = create_dashboard_app(args.url or DEFAULT_URL, args.data_dir)
+    page = f"http://127.0.0.1:{args.port}"
+    print(f"Dashboard: {page}   (server: {args.url or DEFAULT_URL}; press Ctrl+C to stop)")
+    if not args.no_browser:
+        threading.Timer(1.0, webbrowser.open, args=(page,)).start()
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    return 0
+
+
 def _store_cmd(args) -> int:
     if not (args.data_dir / "keys" / "keyring.json").is_file():
         raise StoreError(f"No server data in {args.data_dir} (run `securedrop serve` there first, or pass --data-dir).")
@@ -159,6 +188,8 @@ def main(argv: list[str] | None = None) -> int:
             return _serve(args)
         if args.cmd in ("store-inspect", "rotate-key"):
             return _store_cmd(args)
+        if args.cmd == "dashboard":
+            return _dashboard(args)
         if args.cmd in ("send", "get", "ls"):
             return _client_cmd(args)
         if args.cmd == "inspect":

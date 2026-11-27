@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SecureDrop: a file's journey</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #ffffff; --ink: #1d1d1b; --muted: #6b6a65; --line: #e4e2db;
+    --read: #b4541a; --read-bg: #fbeee4; --enc: #1f7a4d; --enc-bg: #e3f3ea;
+    --setup: #3a5a9b; --setup-bg: #e6ecf7; --warn: #8a6d00; --warn-bg: #f8f0d2;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --card: #1f1f1d; --ink: #ecebe6; --muted: #9c9a92; --line: #33322e;
+      --read: #f0955c; --read-bg: #3a2519; --enc: #5fcf95; --enc-bg: #17321f;
+      --setup: #8aa8e6; --setup-bg: #1c2638; --warn: #e3c35a; --warn-bg: #342c12;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 48px 20px 80px; }
+  h1 { font-size: 30px; letter-spacing: -0.02em; margin: 0 0 6px; }
+  .lede { color: var(--muted); margin: 0 0 28px; max-width: 640px; }
+
+  .input { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+  .input label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  .input textarea, .input input[type=text] {
+    width: 100%; font: 15px/1.4 var(--mono); color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .input textarea { min-height: 80px; resize: vertical; }
+  .row { display: flex; gap: 14px; align-items: end; margin-top: 14px; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 200px; }
+  .file { font-size: 14px; color: var(--muted); }
+  button { font-family: inherit; font-weight: 600; font-size: 15px; line-height: 1; color: #fff; background: var(--ink); border: 0;
+           border-radius: 10px; padding: 12px 22px; cursor: pointer; }
+  @media (prefers-color-scheme: dark) { button { color: #161614; } }
+  button:disabled { opacity: .5; cursor: wait; }
+  .error { margin-top: 14px; padding: 12px 14px; border-radius: 8px; background: var(--read-bg); color: var(--read); display: none; }
+
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; margin: 28px 0 8px; font-size: 13px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+
+  ol.journey { list-style: none; margin: 0; padding: 0; position: relative; }
+  ol.journey::before { content: ""; position: absolute; left: 17px; top: 20px; bottom: 20px; width: 2px; background: var(--line); }
+  .hop { position: relative; padding-left: 52px; margin-top: 18px; }
+  .num { position: absolute; left: 0; top: 14px; width: 36px; height: 36px; border-radius: 50%;
+         display: grid; place-items: center; font-weight: 700; font-size: 15px; border: 2px solid currentColor; background: var(--card); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+  .head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: baseline; }
+  .head h2 { font-size: 19px; margin: 0; }
+  .where { font-size: 13px; color: var(--muted); }
+  .badge { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+           padding: 3px 9px; border-radius: 999px; }
+  .explain { color: var(--muted); margin: 8px 0 12px; font-size: 15px; }
+  dl { display: grid; grid-template-columns: minmax(140px, 220px) 1fr; gap: 6px 16px; margin: 0; font-size: 14px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .mono { font-family: var(--mono); font-size: 13px; white-space: pre-wrap; }
+  .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  @media (max-width: 640px) { .compare { grid-template-columns: 1fr; } dl { grid-template-columns: 1fr; } }
+  .blob { border-radius: 10px; padding: 12px; font-family: var(--mono); font-size: 12px; }
+  .blob h3 { font: 700 12px/1.2 -apple-system, sans-serif; text-transform: uppercase; letter-spacing: .04em; margin: 0 0 8px; }
+  .blob .t { font-size: 14px; overflow-wrap: anywhere; margin-bottom: 8px; color: var(--ink); }
+  .blob .h { color: var(--muted); overflow-wrap: anywhere; }
+  .blob.bad { background: var(--read-bg); } .blob.bad h3 { color: var(--read); }
+  .blob.good { background: var(--enc-bg); } .blob.good h3 { color: var(--enc); }
+
+  .s-readable { color: var(--read); } .b-readable { color: var(--read); background: var(--read-bg); }
+  .s-encrypted { color: var(--enc); } .b-encrypted { color: var(--enc); background: var(--enc-bg); }
+  .s-blocked { color: var(--enc); } .b-blocked { color: var(--enc); background: var(--enc-bg); }
+  .s-setup { color: var(--setup); } .b-setup { color: var(--setup); background: var(--setup-bg); }
+  .s-unknown, .s-danger { color: var(--warn); } .b-unknown, .b-danger { color: var(--warn); background: var(--warn-bg); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: currentColor; display: inline-block; }
+</style>
+</head>
+<body>
+<main>
+  <h1>A file's journey</h1>
+  <p class="lede">Type a message or pick a file, then send it. It goes through your real SecureDrop server,
+    and you'll see exactly what it looks like at every stop, and who could read it there.</p>
+
+  <section class="input">
+    <label for="text">Message</label>
+    <textarea id="text">my secret message</textarea>
+    <div class="row">
+      <div>
+        <label for="name">Save on the server as</label>
+        <input type="text" id="name" value="dashboard-demo.txt">
+      </div>
+      <div class="file">
+        <label for="file">…or send a file instead (up to 1 MiB)</label>
+        <input type="file" id="file">
+      </div>
+      <button id="go">Send it</button>
+    </div>
+    <div class="error" id="err"></div>
+  </section>
+
+  <div class="legend" id="legend" hidden>
+    <span class="s-readable"><i class="dot"></i> readable</span>
+    <span class="s-setup"><i class="dot"></i> setting up keys</span>
+    <span class="s-encrypted"><i class="dot"></i> encrypted / protected</span>
+  </div>
+  <ol class="journey" id="journey"></ol>
+</main>
+
+<script>
+const BADGE = { readable: "Readable", encrypted: "Encrypted", setup: "Key exchange",
+                blocked: "Blocked", unknown: "Not visible", danger: "Not blocked!" };
+const $ = (id) => document.getElementById(id);
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;   // textContent: never HTML from data
+  return e;
+}
+
+function blob(title, view, cls) {
+  const b = el("div", "blob " + cls);
+  b.append(el("h3", null, title + " · " + view.size + " bytes"));
+  b.append(el("div", "t", view.text + (view.truncated ? " …" : "")));
+  b.append(el("div", "h", view.hex + (view.truncated ? " …" : "")));
+  return b;
+}
+
+function render(hops) {
+  const list = $("journey");
+  list.replaceChildren();
+  hops.forEach((h, i) => {
+    const li = el("li", "hop");
+    li.append(el("div", "num s-" + h.state, String(i + 1)));
+    const card = el("div", "card");
+    const head = el("div", "head");
+    const left = el("div");
+    left.append(el("h2", null, h.title), el("div", "where", h.where));
+    head.append(left, el("span", "badge b-" + h.state, BADGE[h.state] || h.state));
+    card.append(head, el("p", "explain", h.explain));
+    if (h.compare) {
+      const c = el("div", "compare");
+      c.append(blob("Without encryption", h.compare.without, "bad"),
+               blob("With SecureDrop", h.compare.with, "good"));
+      card.append(c);
+    }
+    if (h.bytes) {
+      const c = el("div", "compare");
+      c.style.gridTemplateColumns = "1fr";
+      c.append(blob("Bytes on disk (after the header)", h.bytes, "good"));
+      card.append(c);
+    }
+    if (h.fields && h.fields.length) {
+      const dl = el("dl");
+      h.fields.forEach((f) => dl.append(el("dt", null, f.label), el("dd", f.mono ? "mono" : null, f.value)));
+      card.append(dl);
+    }
+    li.append(card);
+    list.append(li);
+  });
+  $("legend").hidden = false;
+}
+
+function toBase64(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+$("file").addEventListener("change", () => {
+  const f = $("file").files[0];
+  if (f) $("name").value = f.name.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^[^A-Za-z0-9]+/, "") || "upload.bin";
+});
+
+$("go").addEventListener("click", async () => {
+  const btn = $("go"), err = $("err");
+  err.style.display = "none";
+  btn.disabled = true; btn.textContent = "Sending…";
+  try {
+    const f = $("file").files[0];
+    const bytes = f ? new Uint8Array(await f.arrayBuffer()) : new TextEncoder().encode($("text").value);
+    const r = await fetch("/api/run", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: $("name").value.trim(), content_b64: toBase64(bytes) }),
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
+    render(data.hops);
+    $("journey").scrollIntoView({ behavior: "smooth" });
+  } catch (e) {
+    err.textContent = e.message;
+    err.style.display = "block";
+  } finally {
+    btn.disabled = false; btn.textContent = "Send it";
+  }
+});
+</script>
+</body>
+</html>

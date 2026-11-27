@@ -37,8 +37,8 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import (
 )
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from . import crypto_core as cc
-from .tracer import Tracer, preview
+from ..core import crypto_core as cc
+from ..core.tracer import Tracer, preview
 
 PROTOCOL = b"securedrop-v1"
 RANDOM_LEN = 32

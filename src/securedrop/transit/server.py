@@ -14,9 +14,9 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, Response
 
+from ..at_rest.storage import EncryptedFileStore, StoreError
+from ..core.tracer import LogTracer, Tracer, preview, text_preview
 from . import channel as ch
-from .storage import EncryptedFileStore, StoreError
-from .tracer import LogTracer, Tracer, preview, text_preview
 
 MAX_BODY = 50 * 1024 * 1024  # 50 MiB per request
 SESSION_TTL = 30 * 60        # seconds a session stays usable without activity
@@ -90,7 +90,7 @@ def create_app(data_dir: Path = Path("server_data"), allow_plaintext: bool = Fal
     store = EncryptedFileStore(data_dir)
     sessions = SessionStore()
 
-    app = FastAPI(title="SecureDrop", version="0.3.0")
+    app = FastAPI(title="SecureDrop", version="0.4.0")
     app.state.identity_fingerprint = ch.fingerprint(ch.raw_pub(identity.public_key()))
     app.state.store = store
     legacy = data_dir / "files"

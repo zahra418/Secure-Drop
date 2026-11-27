@@ -36,8 +36,8 @@ import struct
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import crypto_core as cc
-from .tracer import Tracer, preview, text_preview
+from ..core import crypto_core as cc
+from ..core.tracer import Tracer, preview, text_preview
 from .vault import atomic_write
 
 try:  # cross-process lock so key rotation can't race with uploads (Mac/Linux)

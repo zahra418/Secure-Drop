@@ -1,9 +1,9 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from securedrop import channel as ch
-from securedrop import server as srv
-from securedrop.client import ClientError, SecureDropClient
+from securedrop.transit import channel as ch
+from securedrop.transit import server as srv
+from securedrop.transit.client import ClientError, SecureDropClient
 
 URL = "http://testserver"
 SECRET = b"Top secret: meet at the old bridge at 9"

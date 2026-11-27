@@ -4,10 +4,10 @@ import shutil
 import pytest
 from fastapi.testclient import TestClient
 
-from securedrop import server as srv
-from securedrop import storage as st
+from securedrop.at_rest import storage as st
 from securedrop.cli import main
-from securedrop.client import SecureDropClient
+from securedrop.transit import server as srv
+from securedrop.transit.client import SecureDropClient
 
 SECRET = b"Quarterly numbers: revenue up 12%"
 
